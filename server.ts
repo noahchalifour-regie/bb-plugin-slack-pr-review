@@ -1,5 +1,5 @@
 // Slack PR Review: listens to Slack over Socket Mode. When someone mentions the
-// reviewer with a GitHub PR link and the word "review", it reacts with :eyes:,
+// reviewer with a GitHub PR link, it reacts with :eyes:,
 // spawns a bb thread that runs the code-review skill, and reports the outcome
 // back to Slack when that thread goes idle.
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
@@ -16,7 +16,7 @@ export function parseReviewRequest(
   text: string,
   reviewerUserId: string,
 ): ReviewRequest | null {
-  if (!text.includes(`<@${reviewerUserId}>`) || !/review/i.test(text)) return null;
+  if (!text.includes(`<@${reviewerUserId}>`)) return null;
   const match = PR_URL.exec(text);
   if (!match) return null;
   return { url: match[0], repo: match[1]!, number: Number(match[2]) };

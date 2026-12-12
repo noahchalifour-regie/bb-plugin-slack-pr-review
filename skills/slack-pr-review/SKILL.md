@@ -5,8 +5,8 @@ description: Set up or troubleshoot the Slack PR Review plugin, which reviews Gi
 
 # Slack PR Review
 
-When a Slack message mentions the configured user, contains a GitHub PR link and
-the word "review", the plugin:
+When a Slack message mentions the configured user and contains a GitHub PR link,
+the plugin:
 
 1. Reacts with `:eyes:` (the reaction also stops a message from being reviewed twice).
 2. Starts a bb thread that sizes the PR, runs the `code-review` skill with

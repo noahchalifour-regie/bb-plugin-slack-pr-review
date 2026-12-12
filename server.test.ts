@@ -10,7 +10,7 @@ test("parseReviewRequest picks up only review requests aimed at the reviewer", (
     number: 42,
   });
   assert.equal(parseReviewRequest(`<@U2> can you review ${link}?`, "U1"), null);
-  assert.equal(parseReviewRequest(`<@U1> merged ${link}`, "U1"), null);
+  assert.equal(parseReviewRequest(`<@U1> ${link}`, "U1")?.number, 42);
   assert.equal(parseReviewRequest("<@U1> review please", "U1"), null);
 });
 
