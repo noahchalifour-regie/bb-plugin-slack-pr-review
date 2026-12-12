@@ -1,8 +1,12 @@
 // Slack PR Review: listens to Slack over Socket Mode. When someone mentions the
-// reviewer with a GitHub PR link, it reacts with :eyes:,
+// reviewer with a link to an open GitHub PR, it reacts with :eyes:,
 // spawns a bb thread that runs the code-review skill, and reports the outcome
 // back to Slack when that thread goes idle.
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
+
+const execFileAsync = promisify(execFile);
 
 const PR_URL = /https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)/;
 
@@ -97,6 +101,22 @@ export default async function plugin(bb: BbPluginApi) {
     return json;
   }
 
+  /**
+   * Returns the PR's state (OPEN, CLOSED, MERGED) from the server's `gh`, or
+   * null when `gh` can't tell.
+   */
+  async function prState(url: string): Promise<string | null> {
+    try {
+      const { stdout } = await execFileAsync("gh", ["pr", "view", url, "--json", "state", "-q", ".state"], {
+        timeout: 15_000,
+      });
+      return stdout.trim();
+    } catch (error) {
+      bb.log.warn(`Couldn't read the state of ${url}, reviewing it anyway: ${error}`);
+      return null;
+    }
+  }
+
   /** Starts a review thread when a Slack message asks the reviewer to review a PR. */
   async function handleMessage(event: SlackEvent) {
     const config = await settings.get();
@@ -104,6 +124,11 @@ export default async function plugin(bb: BbPluginApi) {
     if (event.user === config.reviewerUserId) return;
     const pr = parseReviewRequest(event.text ?? "", config.reviewerUserId);
     if (!pr) return;
+    const state = await prState(pr.url);
+    if (state && state !== "OPEN") {
+      bb.log.info(`Skipped ${pr.url}: it is ${state.toLowerCase()}`);
+      return;
+    }
 
     // ponytail: the :eyes: reaction doubles as the dedupe marker for Slack retries.
     try {

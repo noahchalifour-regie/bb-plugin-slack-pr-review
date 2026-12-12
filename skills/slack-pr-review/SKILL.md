@@ -5,8 +5,8 @@ description: Set up or troubleshoot the Slack PR Review plugin, which reviews Gi
 
 # Slack PR Review
 
-When a Slack message mentions the configured user and contains a GitHub PR link,
-the plugin:
+When a Slack message mentions the configured user and contains a link to an open GitHub
+PR, the plugin:
 
 1. Reacts with `:eyes:` (the reaction also stops a message from being reviewed twice).
 2. Starts a bb thread that sizes the PR, runs the `code-review` skill with
@@ -41,5 +41,7 @@ bb plugin config slack-pr-review set repoProjects '{"acme/web-app": "proj_..."}'
 
 `repoProjects` sends a repo's reviews to the project that holds its checkout;
 other repos use `project`. The review thread needs `gh` signed in on that host.
+The plugin also runs `gh pr view` on the bb server to skip closed and merged PRs;
+if `gh` there can't read the PR, it reviews it anyway and logs a warning.
 
 Logs: `bb plugin logs slack-pr-review`.
