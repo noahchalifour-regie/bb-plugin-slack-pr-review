@@ -165,7 +165,11 @@ export default async function plugin(bb: BbPluginApi) {
         const { url } = await slack("apps.connections.open", {}, appToken as string);
         await new Promise<void>((resolve) => {
           const socket = new WebSocket(url!);
-          const close = () => socket.close();
+          // Stop without waiting for Slack's close handshake, which can outlast bb's stop timeout.
+          const close = () => {
+            socket.close();
+            resolve();
+          };
           signal.addEventListener("abort", close, { once: true });
           socket.addEventListener("close", () => {
             signal.removeEventListener("abort", close);
