@@ -1,0 +1,43 @@
+---
+name: slack-pr-review
+description: Set up or troubleshoot the Slack PR Review plugin, which reviews GitHub PRs that someone asks the user to review in Slack.
+---
+
+# Slack PR Review
+
+When a Slack message mentions the configured user, contains a GitHub PR link and
+the word "review", the plugin:
+
+1. Reacts with `:eyes:` (the reaction also stops a message from being reviewed twice).
+2. Starts a bb thread that sizes the PR, runs the `code-review` skill with
+   `--comment` at low/medium/high/xhigh effort, and submits the review as
+   APPROVE (no findings) or COMMENT. It never requests changes.
+3. When the thread finishes: approved adds `:white_check_mark:` to the request,
+   commented replies "Added comments" in the Slack thread. A failed review posts
+   nothing to Slack; check the review thread in bb.
+
+## Slack app setup
+
+Create a Slack app with Socket Mode on, then:
+
+- App-level token with `connections:write` → `appToken`.
+- User token (`xoxp-`, to react and reply as yourself) or bot token (`xoxb-`)
+  with `reactions:write`, `chat:write`, `channels:history`, `groups:history`
+  → `slackToken`.
+- Subscribe to the `message.channels` and `message.groups` events (user events
+  for a user token, bot events for a bot token; a bot must be in the channel).
+
+## Settings
+
+```
+bb plugin config slack-pr-review set appToken xapp-...
+bb plugin config slack-pr-review set slackToken xoxp-...
+bb plugin config slack-pr-review set reviewerUserId U0123456
+bb plugin config slack-pr-review set project proj_...
+bb plugin config slack-pr-review set repoProjects '{"acme/web-app": "proj_..."}'
+```
+
+`repoProjects` sends a repo's reviews to the project that holds its checkout;
+other repos use `project`. The review thread needs `gh` signed in on that host.
+
+Logs: `bb plugin logs slack-pr-review`.

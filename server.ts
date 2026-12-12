@@ -1,0 +1,189 @@
+// Slack PR Review: listens to Slack over Socket Mode. When someone mentions the
+// reviewer with a GitHub PR link and the word "review", it reacts with :eyes:,
+// spawns a bb thread that runs the code-review skill, and reports the outcome
+// back to Slack when that thread goes idle.
+import type { BbPluginApi } from "@get-bb/plugin-sdk";
+
+const PR_URL = /https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)/;
+
+export type ReviewRequest = { url: string; repo: string; number: number };
+
+/**
+ * Returns the PR a Slack message asks `reviewerUserId` to review, or null when
+ * the message is not such a request.
+ */
+export function parseReviewRequest(
+  text: string,
+  reviewerUserId: string,
+): ReviewRequest | null {
+  if (!text.includes(`<@${reviewerUserId}>`) || !/review/i.test(text)) return null;
+  const match = PR_URL.exec(text);
+  if (!match) return null;
+  return { url: match[0], repo: match[1]!, number: Number(match[2]) };
+}
+
+/** Reads the `VERDICT:` line the review agent ends its final message with. */
+export function parseVerdict(text: string | null): "approved" | "commented" | null {
+  const match = /VERDICT:\s*(APPROVED|COMMENTED)/i.exec(text ?? "");
+  return match ? (match[1]!.toLowerCase() as "approved" | "commented") : null;
+}
+
+/** Builds the prompt for the bb thread that reviews `pr`. */
+export function reviewPrompt(pr: ReviewRequest): string {
+  return `Review the GitHub pull request ${pr.url}. A review was requested in Slack.
+
+1. Size the PR: \`gh pr view ${pr.url} --json additions,deletions,changedFiles\`. Pick the effort from additions + deletions:
+   under 100 lines → low, under 500 → medium, under 1500 → high, otherwise xhigh.
+2. Invoke the \`code-review\` skill with the arguments \`<effort> --comment ${pr.url}\`. Every finding must be posted as an inline comment on the PR.
+3. Submit the review on GitHub:
+   - No findings: approve it (\`gh pr review ${pr.url} --approve\`).
+   - Any findings: the review must be submitted with the COMMENT event, never anything else.
+   NEVER request changes. Do not use \`--request-changes\`, \`REQUEST_CHANGES\`, or any equivalent, under any circumstances.
+4. End your final message with exactly one line: \`VERDICT: APPROVED\` if you approved, or \`VERDICT: COMMENTED\` if you left comments.`;
+}
+
+type SlackEvent = {
+  type?: string;
+  subtype?: string;
+  user?: string;
+  text?: string;
+  channel?: string;
+  ts?: string;
+  thread_ts?: string;
+};
+
+export default async function plugin(bb: BbPluginApi) {
+  const settings = bb.settings.define({
+    appToken: {
+      type: "string",
+      label: "Slack app-level token (xapp-…, connections:write)",
+      secret: true,
+    },
+    slackToken: {
+      type: "string",
+      label: "Slack token: xoxp- user token to act as you, or xoxb- bot token",
+      secret: true,
+    },
+    reviewerUserId: { type: "string", label: "Your Slack user ID (U…)", default: "" },
+    project: { type: "project", label: "Default project for review threads" },
+    repoProjects: {
+      type: "string",
+      label: 'Per-repo projects, JSON: {"owner/repo": "proj_…"}',
+      experimental_multiline: true,
+      default: "{}",
+    },
+  });
+
+  const initial = await settings.get();
+  if (!initial.appToken || !initial.slackToken || !initial.reviewerUserId || !initial.project) {
+    bb.status.needsConfiguration(
+      "Set appToken, slackToken, reviewerUserId and project with `bb plugin config slack-pr-review set <key> <value>`.",
+    );
+  }
+
+  /** Calls a Slack Web API method, with the Slack token unless `token` is given. */
+  async function slack(method: string, body: Record<string, unknown>, token?: string) {
+    const auth = token ?? (await settings.get()).slackToken;
+    const response = await fetch(`https://slack.com/api/${method}`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${auth}`,
+        "Content-Type": "application/json; charset=utf-8",
+      },
+      body: JSON.stringify(body),
+    });
+    const json = (await response.json()) as { ok: boolean; error?: string; url?: string };
+    if (!json.ok) throw new Error(`Slack ${method} failed: ${json.error}`);
+    return json;
+  }
+
+  /** Starts a review thread when a Slack message asks the reviewer to review a PR. */
+  async function handleMessage(event: SlackEvent) {
+    const config = await settings.get();
+    if (event.type !== "message" || event.subtype || !event.channel || !event.ts) return;
+    if (event.user === config.reviewerUserId) return;
+    const pr = parseReviewRequest(event.text ?? "", config.reviewerUserId);
+    if (!pr) return;
+
+    // ponytail: the :eyes: reaction doubles as the dedupe marker for Slack retries.
+    try {
+      await slack("reactions.add", { channel: event.channel, timestamp: event.ts, name: "eyes" });
+    } catch (error) {
+      if (String(error).includes("already_reacted")) return;
+      throw error;
+    }
+
+    let projectId = config.project as string;
+    try {
+      const map = JSON.parse(config.repoProjects) as Record<string, string>;
+      projectId = map[pr.repo] ?? projectId;
+    } catch {
+      bb.log.warn("repoProjects is not valid JSON; using the default project");
+    }
+
+    await bb.sdk.threads.spawn({
+      projectId,
+      environment: { type: "project-default" },
+      title: `Review ${pr.repo}#${pr.number}`,
+      prompt: reviewPrompt(pr),
+      pluginMetadata: {
+        channel: event.channel,
+        messageTs: event.ts,
+        threadTs: event.thread_ts ?? event.ts,
+        reported: false,
+      },
+    });
+    bb.log.info(`Started review of ${pr.url}`);
+  }
+
+  /**
+   * Posts the review outcome to Slack once per review thread. A thread without
+   * a verdict is left alone for the user to check on in bb.
+   */
+  async function report(threadId: string, verdict: "approved" | "commented" | null) {
+    if (!verdict) return;
+    const meta = await bb.sdk.threads.getPluginMetadata({ threadId });
+    if (typeof meta.channel !== "string" || meta.reported) return;
+    await bb.sdk.threads.updatePluginMetadata({ threadId, set: { reported: true } });
+    if (verdict === "approved") {
+      await slack("reactions.add", { channel: meta.channel, timestamp: meta.messageTs, name: "white_check_mark" });
+    } else {
+      await slack("chat.postMessage", { channel: meta.channel, thread_ts: meta.threadTs, text: "Added comments" });
+    }
+  }
+
+  bb.events.on("thread.idle", async ({ thread, lastAssistantText }) => {
+    if (thread.originPluginId !== bb.pluginId) return;
+    await report(thread.id, parseVerdict(lastAssistantText));
+  });
+
+  bb.background.service("socket-mode", {
+    async start(signal) {
+      while (!signal.aborted) {
+        const { appToken } = await settings.get();
+        if (!appToken) return;
+        const { url } = await slack("apps.connections.open", {}, appToken as string);
+        await new Promise<void>((resolve) => {
+          const socket = new WebSocket(url!);
+          const close = () => socket.close();
+          signal.addEventListener("abort", close, { once: true });
+          socket.addEventListener("close", () => {
+            signal.removeEventListener("abort", close);
+            resolve();
+          });
+          socket.addEventListener("message", (message) => {
+            const envelope = JSON.parse(String(message.data));
+            if (envelope.type === "disconnect") return socket.close();
+            if (envelope.envelope_id) socket.send(JSON.stringify({ envelope_id: envelope.envelope_id }));
+            if (envelope.type === "events_api") {
+              handleMessage(envelope.payload?.event ?? {}).catch((error) =>
+                bb.log.error(`Handling Slack event failed: ${error}`),
+              );
+            }
+          });
+        });
+        if (!signal.aborted) await new Promise((r) => setTimeout(r, 1000));
+      }
+    },
+  });
+}

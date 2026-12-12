@@ -1,0 +1,18 @@
+{
+  "name": "bb-plugin-slack-pr-review",
+  "version": "0.1.0",
+  "type": "module",
+  "keywords": ["bb-plugin"],
+  "engines": { "bb": ">=0.51", "bbPluginSdk": ">=0.6.216" },
+  "bb": {
+    "name": "Slack PR Review",
+    "description": "Reviews GitHub PRs you're asked to review in Slack, using the code-review skill.",
+    "branding": { "icon": "GitPullRequest" },
+    "server": "./server.ts"
+  },
+  "devDependencies": {
+    "@get-bb/plugin-sdk": "0.6.216",
+    "@types/node": "^22.0.0",
+    "typescript": "^5.7.0"
+  }
+}
