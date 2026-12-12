@@ -18,7 +18,9 @@ the word "review", the plugin:
 
 ## Slack app setup
 
-Create a Slack app with Socket Mode on, then:
+Create the app from `slack-app-manifest.json` in the plugin repo (api.slack.com/apps →
+Create New App → From a manifest). It sets up a user-token app. To set one up by hand,
+turn Socket Mode on, then:
 
 - App-level token with `connections:write` → `appToken`.
 - User token (`xoxp-`, to react and reply as yourself) or bot token (`xoxb-`)
