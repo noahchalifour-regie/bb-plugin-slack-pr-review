@@ -5,15 +5,17 @@ description: Set up or troubleshoot the Slack PR Review plugin, which reviews Gi
 
 # Slack PR Review
 
-When a Slack message mentions the configured user and contains a link to an open GitHub
-PR, the plugin:
+When a Slack message mentions the configured user and contains links to one or more open GitHub
+PRs, the plugin:
 
 1. Reacts with `:eyes:` (the reaction also stops a message from being reviewed twice).
-2. Starts a bb thread that sizes the PR, runs the `code-review` skill with
+2. Starts one bb thread per PR that sizes the PR, runs the `code-review` skill with
    `--comment` at low/medium/high/xhigh effort, and submits the review as
-   APPROVE (no findings) or COMMENT. It never requests changes.
+   APPROVE (nothing beyond nits, pre-existing or unconfirmed findings) or COMMENT (a proven blocker). It never requests changes.
 3. When the thread finishes: approved adds `:white_check_mark:` to the request,
-   commented replies "Added comments" in the Slack thread. A failed review posts
+   commented replies "Added comments" in the Slack thread. When the message named
+   several PRs, each outcome is instead a thread reply naming its PR
+   ("Approved acme/api#7", "Added comments on acme/web#42"). A failed review posts
    nothing to Slack; check the review thread in bb.
 
 ## Slack app setup
