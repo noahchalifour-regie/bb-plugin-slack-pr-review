@@ -40,10 +40,10 @@ export function reviewPrompt(pr: ReviewRequest): string {
    under 100 lines → low, under 500 → medium, under 1500 → high, otherwise xhigh.
 2. Invoke the \`code-review\` skill with the arguments \`<effort> --comment ${pr.url}\`. Every finding must be posted as an inline comment on the PR.
 3. Submit the review on GitHub:
-   - No findings: approve it (\`gh pr review ${pr.url} --approve\`).
-   - Any findings: the review must be submitted with the COMMENT event, never anything else.
+   - Approve it (\`gh pr review ${pr.url} --approve\`) unless there is a proven blocker. Nits, style points, suggestions, pre-existing bugs, and unconfirmed or "plausible" findings are not blockers: leave them as inline comments and still approve.
+   - A proven blocker is a bug this PR introduces that you confirmed in the actual code path (wrong behaviour, a crash, data loss, a security hole) with a concrete failing scenario. Only then submit the review with the COMMENT event, never anything else.
    NEVER request changes. Do not use \`--request-changes\`, \`REQUEST_CHANGES\`, or any equivalent, under any circumstances.
-4. End your final message with exactly one line: \`VERDICT: APPROVED\` if you approved, or \`VERDICT: COMMENTED\` if you left comments.`;
+4. End your final message with exactly one line: \`VERDICT: APPROVED\` if you approved (even with non-blocking comments), or \`VERDICT: COMMENTED\` if a proven blocker stopped the approval.`;
 }
 
 type SlackEvent = {

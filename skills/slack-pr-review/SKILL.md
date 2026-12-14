@@ -11,7 +11,7 @@ PR, the plugin:
 1. Reacts with `:eyes:` (the reaction also stops a message from being reviewed twice).
 2. Starts a bb thread that sizes the PR, runs the `code-review` skill with
    `--comment` at low/medium/high/xhigh effort, and submits the review as
-   APPROVE (no findings) or COMMENT. It never requests changes.
+   APPROVE (nothing beyond nits, pre-existing or unconfirmed findings) or COMMENT (a proven blocker). It never requests changes.
 3. When the thread finishes: approved adds `:white_check_mark:` to the request,
    commented replies "Added comments" in the Slack thread. A failed review posts
    nothing to Slack; check the review thread in bb.
