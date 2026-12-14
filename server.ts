@@ -1,29 +1,28 @@
 // Slack PR Review: listens to Slack over Socket Mode. When someone mentions the
-// reviewer with a link to an open GitHub PR, it reacts with :eyes:,
-// spawns a bb thread that runs the code-review skill, and reports the outcome
-// back to Slack when that thread goes idle.
+// reviewer with links to open GitHub PRs, it reacts with :eyes:, spawns one
+// bb thread per PR that runs the code-review skill, and reports each outcome
+// back to Slack when its thread goes idle.
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 
 const execFileAsync = promisify(execFile);
 
-const PR_URL = /https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)/;
+const PR_URL = /https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)/g;
 
 export type ReviewRequest = { url: string; repo: string; number: number };
 
 /**
- * Returns the PR a Slack message asks `reviewerUserId` to review, or null when
- * the message is not such a request.
+ * Returns the PRs a Slack message asks `reviewerUserId` to review, once each
+ * and in message order, or an empty list when the message is not such a request.
  */
-export function parseReviewRequest(
-  text: string,
-  reviewerUserId: string,
-): ReviewRequest | null {
-  if (!text.includes(`<@${reviewerUserId}>`)) return null;
-  const match = PR_URL.exec(text);
-  if (!match) return null;
-  return { url: match[0], repo: match[1]!, number: Number(match[2]) };
+export function parseReviewRequests(text: string, reviewerUserId: string): ReviewRequest[] {
+  if (!text.includes(`<@${reviewerUserId}>`)) return [];
+  const prs = new Map<string, ReviewRequest>();
+  for (const match of text.matchAll(PR_URL)) {
+    prs.set(match[0], { url: match[0], repo: match[1]!, number: Number(match[2]) });
+  }
+  return [...prs.values()];
 }
 
 /** Reads the `VERDICT:` line the review agent ends its final message with. */
@@ -117,18 +116,22 @@ export default async function plugin(bb: BbPluginApi) {
     }
   }
 
-  /** Starts a review thread when a Slack message asks the reviewer to review a PR. */
+  /** Starts one review thread per open PR a Slack message asks the reviewer to review. */
   async function handleMessage(event: SlackEvent) {
     const config = await settings.get();
     if (event.type !== "message" || event.subtype || !event.channel || !event.ts) return;
     if (event.user === config.reviewerUserId) return;
-    const pr = parseReviewRequest(event.text ?? "", config.reviewerUserId);
-    if (!pr) return;
-    const state = await prState(pr.url);
-    if (state && state !== "OPEN") {
-      bb.log.info(`Skipped ${pr.url}: it is ${state.toLowerCase()}`);
-      return;
-    }
+    const requested = parseReviewRequests(event.text ?? "", config.reviewerUserId);
+    const states = await Promise.all(requested.map((pr) => prState(pr.url)));
+    const prs = requested.filter((pr, i) => {
+      const state = states[i];
+      if (state && state !== "OPEN") {
+        bb.log.info(`Skipped ${pr.url}: it is ${state.toLowerCase()}`);
+        return false;
+      }
+      return true;
+    });
+    if (!prs.length) return;
 
     // ponytail: the :eyes: reaction doubles as the dedupe marker for Slack retries.
     try {
@@ -138,39 +141,47 @@ export default async function plugin(bb: BbPluginApi) {
       throw error;
     }
 
-    let projectId = config.project as string;
+    let repoProjects: Record<string, string> = {};
     try {
-      const map = JSON.parse(config.repoProjects) as Record<string, string>;
-      projectId = map[pr.repo] ?? projectId;
+      repoProjects = JSON.parse(config.repoProjects) as Record<string, string>;
     } catch {
       bb.log.warn("repoProjects is not valid JSON; using the default project");
     }
 
-    await bb.sdk.threads.spawn({
-      projectId,
-      environment: { type: "project-default" },
-      title: `Review ${pr.repo}#${pr.number}`,
-      prompt: reviewPrompt(pr),
-      pluginMetadata: {
-        channel: event.channel,
-        messageTs: event.ts,
-        threadTs: event.thread_ts ?? event.ts,
-        reported: false,
-      },
-    });
-    bb.log.info(`Started review of ${pr.url}`);
+    for (const pr of prs) {
+      await bb.sdk.threads.spawn({
+        projectId: repoProjects[pr.repo] ?? (config.project as string),
+        environment: { type: "project-default" },
+        title: `Review ${pr.repo}#${pr.number}`,
+        prompt: reviewPrompt(pr),
+        pluginMetadata: {
+          channel: event.channel,
+          messageTs: event.ts,
+          threadTs: event.thread_ts ?? event.ts,
+          prLabel: `${pr.repo}#${pr.number}`,
+          multiple: prs.length > 1,
+          reported: false,
+        },
+      });
+      bb.log.info(`Started review of ${pr.url}`);
+    }
   }
 
   /**
    * Posts the review outcome to Slack once per review thread. A thread without
-   * a verdict is left alone for the user to check on in bb.
+   * a verdict is left alone for the user to check on in bb. When the request
+   * named several PRs, each outcome is a thread reply naming its PR, since one
+   * :white_check_mark: can't say which PR it is for.
    */
   async function report(threadId: string, verdict: "approved" | "commented" | null) {
     if (!verdict) return;
     const meta = await bb.sdk.threads.getPluginMetadata({ threadId });
     if (typeof meta.channel !== "string" || meta.reported) return;
     await bb.sdk.threads.updatePluginMetadata({ threadId, set: { reported: true } });
-    if (verdict === "approved") {
+    if (meta.multiple) {
+      const text = verdict === "approved" ? `Approved ${meta.prLabel}` : `Added comments on ${meta.prLabel}`;
+      await slack("chat.postMessage", { channel: meta.channel, thread_ts: meta.threadTs, text });
+    } else if (verdict === "approved") {
       await slack("reactions.add", { channel: meta.channel, timestamp: meta.messageTs, name: "white_check_mark" });
     } else {
       await slack("chat.postMessage", { channel: meta.channel, thread_ts: meta.threadTs, text: "Added comments" });
