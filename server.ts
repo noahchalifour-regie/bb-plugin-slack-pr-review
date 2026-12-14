@@ -168,8 +168,9 @@ export default async function plugin(bb: BbPluginApi) {
   }
 
   /**
-   * Posts the review outcome to Slack once per review thread. A thread without
-   * a verdict is left alone for the user to check on in bb. When the request
+   * Posts the review outcome to Slack once per review thread, then archives the
+   * thread. A thread without a verdict is left alone for the user to check on
+   * in bb. When the request
    * named several PRs, each outcome is a thread reply naming its PR, since one
    * :white_check_mark: can't say which PR it is for.
    */
@@ -186,6 +187,7 @@ export default async function plugin(bb: BbPluginApi) {
     } else {
       await slack("chat.postMessage", { channel: meta.channel, thread_ts: meta.threadTs, text: "Added comments" });
     }
+    await bb.sdk.threads.archive({ threadId });
   }
 
   bb.events.on("thread.idle", async ({ thread, lastAssistantText }) => {

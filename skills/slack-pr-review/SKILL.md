@@ -15,8 +15,9 @@ PRs, the plugin:
 3. When the thread finishes: approved adds `:white_check_mark:` to the request,
    commented replies "Added comments" in the Slack thread. When the message named
    several PRs, each outcome is instead a thread reply naming its PR
-   ("Approved acme/api#7", "Added comments on acme/web#42"). A failed review posts
-   nothing to Slack; check the review thread in bb.
+   ("Approved acme/api#7", "Added comments on acme/web#42"). The review thread is
+   then archived. A failed review posts nothing to Slack and stays unarchived;
+   check the review thread in bb.
 
 ## Slack app setup
 
