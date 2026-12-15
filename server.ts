@@ -1,5 +1,5 @@
 // Slack PR Review: listens to Slack over Socket Mode. When someone mentions the
-// reviewer with links to open GitHub PRs, it reacts with :eyes:, spawns one
+// reviewer with links to open GitHub PRs into an allowed base branch, it reacts with :eyes:, spawns one
 // bb thread per PR that runs the code-review skill, and reports each outcome
 // back to Slack when its thread goes idle.
 import { execFile } from "node:child_process";
@@ -75,6 +75,11 @@ export default async function plugin(bb: BbPluginApi) {
       experimental_multiline: true,
       default: "{}",
     },
+    baseBranches: {
+      type: "string",
+      label: "Only review PRs targeting these branches, comma-separated (empty: any branch)",
+      default: "stage",
+    },
   });
 
   const initial = await settings.get();
@@ -101,32 +106,40 @@ export default async function plugin(bb: BbPluginApi) {
   }
 
   /**
-   * Returns the PR's state (OPEN, CLOSED, MERGED) from the server's `gh`, or
-   * null when `gh` can't tell.
+   * Returns the PR's state (OPEN, CLOSED, MERGED) and base branch from the
+   * server's `gh`, or null when `gh` can't tell.
    */
-  async function prState(url: string): Promise<string | null> {
+  async function prInfo(url: string): Promise<{ state: string; baseRefName: string } | null> {
     try {
-      const { stdout } = await execFileAsync("gh", ["pr", "view", url, "--json", "state", "-q", ".state"], {
+      const { stdout } = await execFileAsync("gh", ["pr", "view", url, "--json", "state,baseRefName"], {
         timeout: 15_000,
       });
-      return stdout.trim();
+      return JSON.parse(stdout);
     } catch (error) {
-      bb.log.warn(`Couldn't read the state of ${url}, reviewing it anyway: ${error}`);
+      bb.log.warn(`Couldn't read ${url}, reviewing it anyway: ${error}`);
       return null;
     }
   }
 
-  /** Starts one review thread per open PR a Slack message asks the reviewer to review. */
+  /** Starts one review thread per open PR into an allowed base branch a Slack message asks the reviewer to review. */
   async function handleMessage(event: SlackEvent) {
     const config = await settings.get();
     if (event.type !== "message" || event.subtype || !event.channel || !event.ts) return;
     if (event.user === config.reviewerUserId) return;
     const requested = parseReviewRequests(event.text ?? "", config.reviewerUserId);
-    const states = await Promise.all(requested.map((pr) => prState(pr.url)));
+    const baseBranches = config.baseBranches
+      .split(",")
+      .map((branch) => branch.trim())
+      .filter(Boolean);
+    const infos = await Promise.all(requested.map((pr) => prInfo(pr.url)));
     const prs = requested.filter((pr, i) => {
-      const state = states[i];
-      if (state && state !== "OPEN") {
-        bb.log.info(`Skipped ${pr.url}: it is ${state.toLowerCase()}`);
+      const info = infos[i];
+      if (info && info.state !== "OPEN") {
+        bb.log.info(`Skipped ${pr.url}: it is ${info.state.toLowerCase()}`);
+        return false;
+      }
+      if (info && baseBranches.length && !baseBranches.includes(info.baseRefName)) {
+        bb.log.info(`Skipped ${pr.url}: it targets ${info.baseRefName}, not ${baseBranches.join(" or ")}`);
         return false;
       }
       return true;
