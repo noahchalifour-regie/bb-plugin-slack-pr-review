@@ -31,6 +31,21 @@ export function parseVerdict(text: string | null): "approved" | "commented" | nu
   return match ? (match[1]!.toLowerCase() as "approved" | "commented") : null;
 }
 
+/**
+ * Parses the `ghEnv` setting, a JSON object of variable names to string values,
+ * or returns null when it is not one.
+ */
+export function parseEnv(text: string): Record<string, string> | null {
+  try {
+    const env: unknown = JSON.parse(text || "{}");
+    if (typeof env !== "object" || env === null || Array.isArray(env)) return null;
+    if (!Object.values(env).every((value) => typeof value === "string")) return null;
+    return env as Record<string, string>;
+  } catch {
+    return null;
+  }
+}
+
 /** Builds the prompt for the bb thread that reviews `pr`. */
 export function reviewPrompt(pr: ReviewRequest): string {
   return `Review the GitHub pull request ${pr.url}. A review was requested in Slack.
@@ -85,6 +100,12 @@ export default async function plugin(bb: BbPluginApi) {
       label: "Regex: PRs whose source branch matches are never reviewed (plain text matches anywhere; empty: none)",
       default: "main",
     },
+    ghEnv: {
+      type: "string",
+      label: 'Environment variables for the plugin\'s gh calls, JSON: {"GH_TOKEN": "…"}',
+      secret: true,
+      default: "{}",
+    },
   });
 
   const initial = await settings.get();
@@ -112,16 +133,20 @@ export default async function plugin(bb: BbPluginApi) {
 
   /**
    * Returns the PR's state (OPEN, CLOSED, MERGED), base branch and source
-   * branch from the server's `gh`, or null when `gh` can't tell.
+   * branch from the server's `gh`, or null when `gh` can't read it. A PR it can't
+   * read is skipped, since its branch filters can't be checked.
    */
   async function prInfo(url: string): Promise<{ state: string; baseRefName: string; headRefName: string } | null> {
+    const ghEnv = parseEnv((await settings.get()).ghEnv);
+    if (!ghEnv) bb.log.error("ghEnv is not a JSON object of strings; running gh without it");
     try {
       const { stdout } = await execFileAsync("gh", ["pr", "view", url, "--json", "state,baseRefName,headRefName"], {
         timeout: 15_000,
+        env: { ...process.env, ...ghEnv },
       });
       return JSON.parse(stdout);
     } catch (error) {
-      bb.log.warn(`Couldn't read ${url}, reviewing it anyway: ${error}`);
+      bb.log.warn(`Skipped ${url}: couldn't read it: ${error}`);
       return null;
     }
   }
@@ -152,15 +177,16 @@ export default async function plugin(bb: BbPluginApi) {
     const infos = await Promise.all(requested.map((pr) => prInfo(pr.url)));
     const prs = requested.filter((pr, i) => {
       const info = infos[i];
-      if (info && info.state !== "OPEN") {
+      if (!info) return false;
+      if (info.state !== "OPEN") {
         bb.log.info(`Skipped ${pr.url}: it is ${info.state.toLowerCase()}`);
         return false;
       }
-      if (info && baseBranches.length && !baseBranches.includes(info.baseRefName)) {
+      if (baseBranches.length && !baseBranches.includes(info.baseRefName)) {
         bb.log.info(`Skipped ${pr.url}: it targets ${info.baseRefName}, not ${baseBranches.join(" or ")}`);
         return false;
       }
-      if (info && ignoredBranches?.test(info.headRefName)) {
+      if (ignoredBranches?.test(info.headRefName)) {
         bb.log.info(`Skipped ${pr.url}: its source branch ${info.headRefName} is ignored`);
         return false;
       }
