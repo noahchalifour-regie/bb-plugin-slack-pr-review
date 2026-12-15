@@ -80,6 +80,11 @@ export default async function plugin(bb: BbPluginApi) {
       label: "Only review PRs targeting these branches, comma-separated (empty: any branch)",
       default: "stage",
     },
+    ignoredHeadBranches: {
+      type: "string",
+      label: "Comma-separated source branches whose PRs are never reviewed",
+      default: "main",
+    },
   });
 
   const initial = await settings.get();
@@ -106,12 +111,12 @@ export default async function plugin(bb: BbPluginApi) {
   }
 
   /**
-   * Returns the PR's state (OPEN, CLOSED, MERGED) and base branch from the
-   * server's `gh`, or null when `gh` can't tell.
+   * Returns the PR's state (OPEN, CLOSED, MERGED), base branch and source
+   * branch from the server's `gh`, or null when `gh` can't tell.
    */
-  async function prInfo(url: string): Promise<{ state: string; baseRefName: string } | null> {
+  async function prInfo(url: string): Promise<{ state: string; baseRefName: string; headRefName: string } | null> {
     try {
-      const { stdout } = await execFileAsync("gh", ["pr", "view", url, "--json", "state,baseRefName"], {
+      const { stdout } = await execFileAsync("gh", ["pr", "view", url, "--json", "state,baseRefName,headRefName"], {
         timeout: 15_000,
       });
       return JSON.parse(stdout);
@@ -131,6 +136,7 @@ export default async function plugin(bb: BbPluginApi) {
       .split(",")
       .map((branch) => branch.trim())
       .filter(Boolean);
+    const ignoredBranches = config.ignoredHeadBranches.split(",").map((branch) => branch.trim());
     const infos = await Promise.all(requested.map((pr) => prInfo(pr.url)));
     const prs = requested.filter((pr, i) => {
       const info = infos[i];
@@ -140,6 +146,10 @@ export default async function plugin(bb: BbPluginApi) {
       }
       if (info && baseBranches.length && !baseBranches.includes(info.baseRefName)) {
         bb.log.info(`Skipped ${pr.url}: it targets ${info.baseRefName}, not ${baseBranches.join(" or ")}`);
+        return false;
+      }
+      if (info && ignoredBranches.includes(info.headRefName)) {
+        bb.log.info(`Skipped ${pr.url}: its source branch ${info.headRefName} is ignored`);
         return false;
       }
       return true;

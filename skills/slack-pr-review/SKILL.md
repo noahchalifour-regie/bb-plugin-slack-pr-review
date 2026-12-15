@@ -41,12 +41,14 @@ bb plugin config slack-pr-review set reviewerUserId U0123456
 bb plugin config slack-pr-review set project proj_...
 bb plugin config slack-pr-review set repoProjects '{"acme/web-app": "proj_..."}'
 bb plugin config slack-pr-review set baseBranches 'stage,main'
+bb plugin config slack-pr-review set ignoredHeadBranches 'main'
 ```
 
 `repoProjects` sends a repo's reviews to the project that holds its checkout;
 other repos use `project`. The review thread needs `gh` signed in on that host.
-The plugin also runs `gh pr view` on the bb server to skip closed and merged PRs and PRs whose base branch isn't in `baseBranches`
-(comma-separated, default `stage`; empty reviews any base branch);
+The plugin also runs `gh pr view` on the bb server to skip closed and merged PRs, PRs whose base branch isn't in `baseBranches`
+(comma-separated, default `stage`; empty reviews any base branch), and PRs whose source branch is in `ignoredHeadBranches`
+(comma-separated, default `main`);
 if `gh` there can't read the PR, it reviews it anyway and logs a warning.
 
 Logs: `bb plugin logs slack-pr-review`.
