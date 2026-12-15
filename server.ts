@@ -82,7 +82,7 @@ export default async function plugin(bb: BbPluginApi) {
     },
     ignoredHeadBranches: {
       type: "string",
-      label: "Comma-separated source branches whose PRs are never reviewed",
+      label: "Regex: PRs whose source branch matches are never reviewed (plain text matches anywhere; empty: none)",
       default: "main",
     },
   });
@@ -126,6 +126,18 @@ export default async function plugin(bb: BbPluginApi) {
     }
   }
 
+  /** Compiles the ignored-source-branch regex, or returns null when it is empty or invalid. */
+  function ignoredBranchPattern(pattern: string): RegExp | null {
+    const source = pattern.trim();
+    if (!source) return null;
+    try {
+      return new RegExp(source);
+    } catch (error) {
+      bb.log.error(`ignoredHeadBranches is not a valid regex, ignoring no branches: ${error}`);
+      return null;
+    }
+  }
+
   /** Starts one review thread per open PR into an allowed base branch a Slack message asks the reviewer to review. */
   async function handleMessage(event: SlackEvent) {
     const config = await settings.get();
@@ -136,7 +148,7 @@ export default async function plugin(bb: BbPluginApi) {
       .split(",")
       .map((branch) => branch.trim())
       .filter(Boolean);
-    const ignoredBranches = config.ignoredHeadBranches.split(",").map((branch) => branch.trim());
+    const ignoredBranches = ignoredBranchPattern(config.ignoredHeadBranches);
     const infos = await Promise.all(requested.map((pr) => prInfo(pr.url)));
     const prs = requested.filter((pr, i) => {
       const info = infos[i];
@@ -148,7 +160,7 @@ export default async function plugin(bb: BbPluginApi) {
         bb.log.info(`Skipped ${pr.url}: it targets ${info.baseRefName}, not ${baseBranches.join(" or ")}`);
         return false;
       }
-      if (info && ignoredBranches.includes(info.headRefName)) {
+      if (info && ignoredBranches?.test(info.headRefName)) {
         bb.log.info(`Skipped ${pr.url}: its source branch ${info.headRefName} is ignored`);
         return false;
       }
