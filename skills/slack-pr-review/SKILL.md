@@ -42,6 +42,7 @@ bb plugin config slack-pr-review set project proj_...
 bb plugin config slack-pr-review set repoProjects '{"acme/web-app": "proj_..."}'
 bb plugin config slack-pr-review set baseBranches 'stage,main'
 bb plugin config slack-pr-review set ignoredHeadBranches 'main'   # regex: skips any source branch containing "main"
+bb plugin config slack-pr-review set ghEnv '{"GH_TOKEN": "ghp_..."}'
 ```
 
 `repoProjects` sends a repo's reviews to the project that holds its checkout;
@@ -49,6 +50,9 @@ other repos use `project`. The review thread needs `gh` signed in on that host.
 The plugin also runs `gh pr view` on the bb server to skip closed and merged PRs, PRs whose base branch isn't in `baseBranches`
 (comma-separated, default `stage`; empty reviews any base branch), and PRs whose source branch matches the `ignoredHeadBranches` regex
 (default `main`, which matches any branch containing "main"; use `^(main|release)$` for exact names; empty skips none);
-if `gh` there can't read the PR, it reviews it anyway and logs a warning.
+if `gh` there can't read the PR, it skips it and logs a warning.
+`ghEnv` (a secret JSON object, default `{}`) adds environment variables to that `gh pr view` call, so a
+`GH_TOKEN` picks the account that reads the PR. Review threads don't get these variables; they use the
+`gh` login on their host.
 
 Logs: `bb plugin logs slack-pr-review`.
